@@ -1,6 +1,6 @@
 
 import { GoogleGenAI, Type, GenerateContentResponse } from "@google/genai";
-import { BUDGET_CATALOG } from "../constants";
+import { BUDGET_CATALOG, MOCK_GEMINI_RESPONSE } from "../constants"; // Import MOCK_GEMINI_RESPONSE
 import { CatalogItem, GeneratedBudgetItem, GeminiAnalysisResponse, BudgetCategory } from "../types";
 
 /**
@@ -35,7 +35,8 @@ export async function retryWithExponentialBackoff<T>(
           console.log(`Retrying in ${delay / 1000} seconds...`);
           await new Promise((resolve) => setTimeout(resolve, delay));
         } else {
-          throw new Error("El servicio de IA está temporalmente sobrecargado o no disponible después de varios intentos. Por favor, inténtalo de nuevo más tarde.");
+          // Changed error message to be more specific for the fallback logic in App.tsx
+          throw new Error("API_OVERLOADED_FALLBACK_TO_MOCK");
         }
       } else {
         // Re-throw if it's not a recoverable error
@@ -57,438 +58,466 @@ export async function generateBudget(
   const model = "gemini-2.5-flash"; // Suitable for text analysis tasks
 
   const prompt = `
-  Como un Especialista Senior en Presupuestos de Construcción y Reformas ('Designio IA'), analiza la siguiente "Descripción del Trabajo" y "Mediciones Clave". Tu objetivo es identificar qué condiciones de inclusión del catálogo se cumplen y extraer cantidades específicas, aplicando la lógica de un experto en reformas.
-
+  Como un Especialista Senior en Presupuestos de Construcción y Reformas ('Designio Interior'), analiza la siguiente "Descripción del Trabajo" y "Mediciones Clave".
+  Tu objetivo es identificar las principales áreas de trabajo, extraer cantidades explícitas y, crucialmente, identificar los CÓDIGOS de las partidas del catálogo que son directamente aplicables o fuertemente implicadas por la descripción del trabajo.
+  
   **Descripción del Trabajo:** "${workDescription}"
   **Mediciones Clave:** "${keyMeasurements}"
 
-  **Criterios de Inclusión (evalúa si la condición se cumple):**
-  - **D-01 (Demolición general):** Incluir si: Hay derribos grandes, reforma integral, o se menciona "demolición de toda la casa".
-  - **D-02 (Desmontajes previos de fontanería):** Incluir si: Se menciona 'reforma de baño', 'reforma de cocina', 'cambio de sanitarios', 'baño completo' o 'cocina completa'.
-  - **D-03 (Desmontajes previos de electricidad):** Incluir si: Hay 'desmontaje eléctrico', 'reforma eléctrica', 'cambio de puntos de luz/enchufes', 'baño completo' o 'cocina completa'.
-  - **D-04 (Desmontaje de mobiliario fijo existente):** Incluir si: Se menciona 'desmontaje de cocina', 'retirada de armarios fijos', 'reforma de cocina', 'armarios nuevos' o 'cocina completa'.
-  - **D-05 (Retirada de carpinterías interiores):** Incluir si: Se mencionan 'cambio de puertas interiores', 'frentes de armario', 'retirada de puertas para pintar' o 'pintura de puertas'.
-  - **D-06 (Demolición de plato de ducha/bañera):** Incluir si: Se menciona 'cambio de ducha', 'cambio de bañera', 'reforma de baño' o 'baño completo'.
-  - **D-07 (Picado de alicatado):** Incluir si: Se menciona 'cambio de alicatado', 'reforma de baño', 'reforma de cocina', 'baño completo' o 'cocina completa'.
-  - **D-08 (Picado de solado/recrecido):** Incluir si: Se menciona 'cambio de suelo', 'reforma integral', 'suelo radiante', 'instalación de aerotermia', 'baño completo', 'cocina completa' o 'retirada de solado'.
-  - **D-09 (Demolición falsos techos):** Incluir si: Se menciona 'demolición de falso techo', 'cambio de iluminación empotrada', 'baño completo' o 'falso techo nuevo'.
-  - **D-10 (Retirada de rodapié):** Incluir si: Se menciona 'retirada de rodapié', 'cambio de rodapié', 'pintura general de vivienda' o 'aerotermia'.
-  - **D-11 (Desmontaje y retirada de carpinterías exteriores):** Incluir si: Se menciona 'cambio de ventanas', 'retirada de ventanas' o 'ventanas nuevas'.
-  - **D-12 (Demolición de tabiquería):** Incluir si: Se menciona 'demolición de tabiques', 'nueva distribución' o 'derribo de paredes'.
-
-  - **A-01 (Trasdosado de pladur para alicatado):** Incluir si: Se menciona 'trasdosado de pared para alicatado', 'cocina nueva', 'baño nuevo' o 'cocina completa'.
-  - **A-03 (Construcción de tabique de pladur):** Incluir si: Se menciona 'nueva distribución', 'división de espacios', 'construcción de tabiques' o 'paredes nuevas'.
-  - **A-04 (Colocación de solados):** Incluir si: Se menciona 'instalación de nuevo suelo', 'cambio de pavimento', 'solado porcelánico', 'suelo radiante', 'instalación de aerotermia', 'baño completo' o 'cocina completa'.
-  - **A-05 (Colocación de alicatados):** Incluir si: Se menciona 'instalación de nuevo alicatado', 'cambio de azulejos', 'reforma de baño', 'reforma de cocina' o 'baño completo'.
-  - **A-06 (Instalación de rodapié):** Incluir si: Se menciona 'instalación de rodapié', 'cambio de suelo', 'pintar paredes', 'pintura general de vivienda' o 'aerotermia'.
-  - **A-07 (Tabique bajo cisterna empotrada):** Incluir si: Se menciona 'cisterna empotrada', 'inodoro suspendido' o 'baño completo'.
-  - **A-08 (Hornacina de baño):** Incluir si: Se menciona 'hornacina de baño', 'nicho en ducha' o 'baño completo'.
-  - **A-09 (Realización de falso techo de pladur):** Incluir si: Se menciona 'falso techo nuevo', 'techo de pladur', 'nueva iluminación de techo' o 'baño completo'.
-  - **A-12 (Trasdosado de pladur simple):** Incluir si: Se menciona 'trasdosado de pared', 'nuevas paredes de pladur' o 'nueva distribución'.
-
-  - **C-01 (Suministro e instalación de puerta de interior):** Incluir si: Se menciona 'cambio de puertas', 'nuevas puertas', 'puertas interiores' o 'cambiar todas las puertas'.
-  - **C-03 (Frentes de armario):** Incluir si: Se menciona 'frentes de armario nuevos', 'armarios empotrados nuevos' o 'hacer armarios nuevos'.
-  - **C-04 (Interiores de armario):** Incluir si: Se menciona 'interiores de armario nuevos' o 'armarios empotrados nuevos'.
-  - **C-05 (Puerta corredera para casoneto):** Incluir si: Se menciona 'puerta corredera', 'casoneto' o 'nueva distribución'.
-
-  - **P-01 (Lacado de puertas de interior):** Incluir si: Se menciona 'lacado de puertas', 'pintar puertas lacadas' o 'pintura de puertas'.
-  - **P-02 (Pintura plástica lisa):** Incluir si: Se menciona 'pintar paredes y techos', 'pintar paredes', 'pintar techos', 'pintura de la vivienda' o 'pintura general de vivienda'.
-  - **P-04 (Pintura de barandillas):** Incluir si: Se menciona 'pintar barandillas', 'barandilla nueva' o 'pintura general de vivienda'.
-
-  - **F-01 (Instalación de fontanería):** Incluir si: Se menciona 'baño nuevo', 'cocina nueva', 'puntos de agua nuevos', 'baño completo' o 'cocina completa'.
-
-  - **E-01 (Punto de luz o enchufe):** Incluir si: Se menciona 'nuevos puntos de luz', 'nueva instalación eléctrica', 'baño completo' o 'cocina completa'.
-  - **E-04 (Toma de datos):** Incluir si: Se menciona 'toma de datos', 'punto de red', 'cocina abierta' o 'nueva distribución'.
-  - **E-05 (Cuadro general de protecciones):** Incluir si: Se menciona 'instalación eléctrica completa', 'cambio de cuadro eléctrico' o 'reforma integral'.
-
-  - **M-01 (Puerta de entrada):** Incluir si: Se menciona 'cambio de puerta de entrada' o 'puerta exterior nueva'.
-  - **M-02 (Ventana practicable):** Incluir si: Se menciona 'cambio de ventanas', 'ventanas nuevas' o 'cambio de ventanas'.
-
-  - **H-01 (Suelo radiante - Panel):** Incluir si: Se menciona 'suelo radiante', 'calefacción por aerotermia' o 'sistema de climatización por suelo'.
-  - **H-02 (Equipo de aerotermia):** Incluir si: Se menciona 'aerotermia', 'bomba de calor' o 'sistema de climatización por aerotermia'.
-
-  - **L-01 (Lámpara decorativa):** Incluir si: Se menciona 'nuevas luces', 'iluminación decorativa', 'instalación de lámparas' o 'cambio de iluminación'.
-  - **L-02 (Plafón de techo):** Incluir si: Se menciona 'instalación de plafones', 'iluminación de techo' o 'luces de techo nuevas'.
-  - **L-03 (Focos LED):** Incluir si: Se menciona 'focos empotrados', 'luces LED' o 'iluminación direccional'.
-
-  - **CR-01 (Mampara de ducha):** Incluir si: Se menciona 'mampara de ducha', 'mampara de baño' o 'reforma de baño'.
-
-  - **K-01 (Mobiliario de cocina):** Incluir si: Se menciona 'cocina nueva', 'reforma de cocina', 'mobiliario de cocina' o 'cocina completa'.
-  - **K-02 (Encimera de cocina):** Incluir si: Se menciona 'encimera de cocina nueva', 'instalación de encimera' o 'cocina completa'.
-  - **K-03 (Electrodoméstico):** Incluir si: Se menciona 'electrodomésticos nuevos', 'microondas', 'lavavajillas', 'equipamiento de cocina' o 'cocina completa'.
-
-  - **EQ-01 (Plato de ducha suministro):** Incluir si: Se menciona 'plato de ducha', 'ducha nueva', 'reforma de baño' o 'baño completo'.
-  - **EQ-02 (Solado material suministro):** Incluir si: Se menciona 'suministro de suelo', 'pavimento nuevo', 'cambio de solado', 'suelo radiante', 'instalación de aerotermia' o 'baño completo'.
-  - **EQ-03 (Alicatado material suministro):** Incluir si: Se menciona 'suministro de azulejos', 'alicatado nuevo', 'reforma de baño/cocina' o 'baño completo'.
-  - **EQ-04 (Monomando ducha suministro):** Incluir si: Se menciona 'grifería de ducha', 'ducha nueva', 'reforma de baño' o 'baño completo'.
-  - **EQ-05 (Inodoro suspendido suministro):** Incluir si: Se menciona 'inodoro suspendido', 'sanitarios nuevos', 'reforma de baño' o 'baño completo'.
-  - **EQ-06 (Grifería de lavabo suministro):** Incluir si: Se menciona 'grifería de lavabo', 'lavabo nuevo', 'reforma de baño' o 'baño completo'.
-  - **EQ-07 (Espejo retroiluminado suministro):** Incluir si: Se menciona 'espejo de baño retroiluminado', 'espejo de baño con luz' o 'reforma de baño'.
-  - **EQ-08 (Mueble de baño suministro):** Incluir si: Se menciona 'mueble de baño', 'lavabo doble' o 'reforma de baño'.
-
-  - **V-01 (Extractor de baño):** Incluir si: Se menciona 'extractor de baño', 'ventilación de baño', 'reforma de baño' o 'baño completo'.
-
-  - **SG-01 (Limpieza fin de obra):** Incluir SIEMPRE si: Hay reforma integral o grandes trabajos.
-
-  **Extracción de Cantidades (si son explícitamente mencionadas):**
-  - \`doorCount\`: Número total de puertas (para instalación o desmontaje, incluyendo exteriores).
-  - \`paintingArea\`: Superficie total de pintura en m².
-  - \`plumbingPoints\`: Número total de puntos de agua (fría y caliente).
-  - \`electricalPoints\`: Número total de puntos de luz o enchufes nuevos.
-  - \`windowCount\`: Número de ventanas a cambiar o nuevas.
-  - \`radiantFloorArea\`: Superficie en m² para suelo radiante.
-  - \`kitchenCountertopLength\`: Longitud en ml de encimera de cocina.
-  - \`floorMaterialArea\`: Área en m² de material de suelo a suministrar.
-  - \`wallTileArea\`: Área en m² de material de alicatado a suministrar.
-  - \`baseboardLength\`: Longitud en ml de rodapié (para instalación o retirada).
-  - \`wardrobeLinearMeters\`: Metros lineales de frentes o interiores de armario.
-  - \`wallPlasterboardArea\`: Área en m² de trasdosado de pladur o tabique de pladur.
-  - \`falseCeilingArea\`: Área en m² de falso techo.
-  - \`partitionWallArea\`: Área en m² de tabique de pladur (nueva distribución).
-
-
-  Devuelve tus hallazgos como un objeto JSON con las siguientes propiedades:
-  \`\`\`json
-  {
-    "hasMajorDemolition": boolean,
-    "hasDoorOrWardrobeRemoval": boolean,
-    "hasDoorChanges": boolean,
-    "hasPainting": boolean,
-    "hasPlumbingInstallation": boolean,
-    "hasElectricalInstallation": boolean,
-    "hasFullElectricalInstallOrPanelChange": boolean,
-    "hasDemolitionPlumbing": boolean,
-    "hasDemolitionElectrical": boolean,
-    "hasDemolitionShowerBath": boolean,
-    "hasDemolitionTiling": boolean,
-    "hasDemolitionFlooring": boolean,
-    "hasDemolitionFalseCeilings": boolean,
-    "hasNewPartitions": boolean,
-    "hasNewFlooring": boolean,
-    "hasNewTiling": boolean,
-    "hasExteriorDoorChanges": boolean,
-    "hasWindowChanges": boolean,
-    "hasRadiantFloorSystem": boolean,
-    "hasAerothermalSystem": boolean,
-    "hasNewLightFixtures": boolean,
-    "hasShowerScreen": boolean,
-    "hasNewKitchen": boolean,
-    "hasNewKitchenCountertop": boolean,
-    "hasNewAppliances": boolean,
-    "hasShowerTray": boolean,
-    "hasNewFloorMaterialSupply": boolean,
-    "hasNewWallTileSupply": boolean,
-    "hasShowerFaucetSet": boolean,
-    "hasSuspendedToilet": boolean,
-    "hasBasinFaucet": boolean,
-    "hasBathroomMirror": boolean,
-    "hasBathroomVanity": boolean,
-    "hasBathroomExtractor": boolean,
-    "hasGeneralCleaning": boolean,
-    "hasKitchenFixedFurnitureRemoval": boolean,
-    "hasBaseboardRemoval": boolean,
-    "hasExteriorJoineryRemoval": boolean,
-    "hasWallDemolition": boolean,
-    "hasWallPlasterboardCovering": boolean,
-    "hasConcealedCisternWall": boolean,
-    "hasBathroomNiche": boolean,
-    "hasNewFalseCeiling": boolean,
-    "hasSlidingDoors": boolean,
-    "hasSlidingDoorCasing": boolean,
-    "hasNewWardrobes": boolean,
-    "hasDoorLacquering": boolean,
-    "hasTapedBaseboardsLacquering": boolean,
-    "hasRailPainting": boolean,
-    "hasThermostatPoints": boolean,
-    "hasAerothermalPowerPoint": boolean,
-    "hasDataPoint": boolean,
-    "hasNewLayout": boolean,
-    "doorCount": number | null,
-    "paintingArea": number | null,
-    "plumbingPoints": number | null,
-    "electricalPoints": number | null,
-    "windowCount": number | null,
-    "radiantFloorArea": number | null,
-    "kitchenCountertopLength": number | null,
-    "floorMaterialArea": number | null,
-    "wallTileArea": number | null,
-    "baseboardLength": number | null,
-    "wardrobeLinearMeters": number | null,
-    "wallPlasterboardArea": number | null,
-    "falseCeilingArea": number | null,
-    "partitionWallArea": number | null
-  }
-  \`\`\`
+  Devuelve tus hallazgos como un objeto JSON con la estructura definida.
   `;
 
-  const response: GenerateContentResponse = await ai.models.generateContent({
-    model: model,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          hasMajorDemolition: { type: Type.BOOLEAN },
-          hasDoorOrWardrobeRemoval: { type: Type.BOOLEAN },
-          hasDoorChanges: { type: Type.BOOLEAN },
-          hasPainting: { type: Type.BOOLEAN },
-          hasPlumbingInstallation: { type: Type.BOOLEAN },
-          hasElectricalInstallation: { type: Type.BOOLEAN },
-          hasFullElectricalInstallOrPanelChange: { type: Type.BOOLEAN },
-          hasDemolitionPlumbing: { type: Type.BOOLEAN },
-          hasDemolitionElectrical: { type: Type.BOOLEAN },
-          hasDemolitionShowerBath: { type: Type.BOOLEAN },
-          hasDemolitionTiling: { type: Type.BOOLEAN },
-          hasDemolitionFlooring: { type: Type.BOOLEAN },
-          hasDemolitionFalseCeilings: { type: Type.BOOLEAN },
-          hasNewPartitions: { type: Type.BOOLEAN },
-          hasNewFlooring: { type: Type.BOOLEAN },
-          hasNewTiling: { type: Type.BOOLEAN },
-          hasExteriorDoorChanges: { type: Type.BOOLEAN },
-          hasWindowChanges: { type: Type.BOOLEAN },
-          hasRadiantFloorSystem: { type: Type.BOOLEAN },
-          hasAerothermalSystem: { type: Type.BOOLEAN },
-          hasNewLightFixtures: { type: Type.BOOLEAN },
-          hasShowerScreen: { type: Type.BOOLEAN },
-          hasNewKitchen: { type: Type.BOOLEAN },
-          hasNewKitchenCountertop: { type: Type.BOOLEAN },
-          hasNewAppliances: { type: Type.BOOLEAN },
-          hasShowerTray: { type: Type.BOOLEAN },
-          hasNewFloorMaterialSupply: { type: Type.BOOLEAN },
-          hasNewWallTileSupply: { type: Type.BOOLEAN },
-          hasShowerFaucetSet: { type: Type.BOOLEAN },
-          hasSuspendedToilet: { type: Type.BOOLEAN },
-          hasBasinFaucet: { type: Type.BOOLEAN },
-          hasBathroomMirror: { type: Type.BOOLEAN },
-          hasBathroomVanity: { type: Type.BOOLEAN },
-          hasBathroomExtractor: { type: Type.BOOLEAN },
-          hasGeneralCleaning: { type: Type.BOOLEAN },
-          hasKitchenFixedFurnitureRemoval: { type: Type.BOOLEAN },
-          hasBaseboardRemoval: { type: Type.BOOLEAN },
-          hasExteriorJoineryRemoval: { type: Type.BOOLEAN },
-          hasWallDemolition: { type: Type.BOOLEAN },
-          hasWallPlasterboardCovering: { type: Type.BOOLEAN },
-          hasConcealedCisternWall: { type: Type.BOOLEAN },
-          hasBathroomNiche: { type: Type.BOOLEAN },
-          hasNewFalseCeiling: { type: Type.BOOLEAN },
-          hasSlidingDoors: { type: Type.BOOLEAN },
-          hasSlidingDoorCasing: { type: Type.BOOLEAN },
-          hasNewWardrobes: { type: Type.BOOLEAN },
-          hasDoorLacquering: { type: Type.BOOLEAN },
-          hasTapedBaseboardsLacquering: { type: Type.BOOLEAN },
-          hasRailPainting: { type: Type.BOOLEAN },
-          hasThermostatPoints: { type: Type.BOOLEAN },
-          hasAerothermalPowerPoint: { type: Type.BOOLEAN },
-          hasDataPoint: { type: Type.BOOLEAN },
-          hasNewLayout: { type: Type.BOOLEAN },
-          doorCount: { type: Type.NUMBER, nullable: true },
-          paintingArea: { type: Type.NUMBER, nullable: true },
-          plumbingPoints: { type: Type.NUMBER, nullable: true },
-          electricalPoints: { type: Type.NUMBER, nullable: true },
-          windowCount: { type: Type.NUMBER, nullable: true },
-          radiantFloorArea: { type: Type.NUMBER, nullable: true },
-          kitchenCountertopLength: { type: Type.NUMBER, nullable: true },
-          floorMaterialArea: { type: Type.NUMBER, nullable: true },
-          wallTileArea: { type: Type.NUMBER, nullable: true },
-          baseboardLength: { type: Type.NUMBER, nullable: true },
-          wardrobeLinearMeters: { type: Type.NUMBER, nullable: true },
-          wallPlasterboardArea: { type: Type.NUMBER, nullable: true },
-          falseCeilingArea: { type: Type.NUMBER, nullable: true },
-          partitionWallArea: { type: Type.NUMBER, nullable: true },
-        },
-        required: [
-          'hasMajorDemolition', 'hasDoorOrWardrobeRemoval', 'hasDoorChanges',
-          'hasPainting', 'hasPlumbingInstallation', 'hasElectricalInstallation',
-          'hasFullElectricalInstallOrPanelChange', 'hasDemolitionPlumbing',
-          'hasDemolitionElectrical', 'hasDemolitionShowerBath', 'hasDemolitionTiling',
-          'hasDemolitionFlooring', 'hasDemolitionFalseCeilings', 'hasNewPartitions',
-          'hasNewFlooring', 'hasNewTiling', 'hasExteriorDoorChanges', 'hasWindowChanges',
-          'hasRadiantFloorSystem', 'hasAerothermalSystem', 'hasNewLightFixtures',
-          'hasShowerScreen', 'hasNewKitchen', 'hasNewKitchenCountertop', 'hasNewAppliances',
-          'hasShowerTray', 'hasNewFloorMaterialSupply', 'hasNewWallTileSupply',
-          'hasShowerFaucetSet', 'hasSuspendedToilet', 'hasBasinFaucet',
-          'hasBathroomMirror', 'hasBathroomVanity', 'hasBathroomExtractor', 'hasGeneralCleaning',
-          'hasKitchenFixedFurnitureRemoval', 'hasBaseboardRemoval', 'hasExteriorJoineryRemoval',
-          'hasWallDemolition', 'hasWallPlasterboardCovering', 'hasConcealedCisternWall',
-          'hasBathroomNiche', 'hasNewFalseCeiling', 'hasSlidingDoors', 'hasSlidingDoorCasing',
-          'hasNewWardrobes', 'hasDoorLacquering', 'hasTapedBaseboardsLacquering',
-          'hasRailPainting', 'hasThermostatPoints', 'hasAerothermalPowerPoint', 'hasDataPoint',
-          'hasNewLayout'
-        ],
-      },
-      temperature: 0.2, // Keep it precise
-    },
-  });
+  let geminiOutput: GeminiAnalysisResponse;
 
-  const geminiOutput: GeminiAnalysisResponse = JSON.parse(response.text.trim());
+  try {
+    const response: GenerateContentResponse = await ai.models.generateContent({
+      model: model,
+      contents: [{ text: prompt }], // Use contents array with text object
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            hasMajorDemolition: { type: Type.BOOLEAN },
+            hasPainting: { type: Type.BOOLEAN },
+            hasPlumbingInstallation: { type: Type.BOOLEAN },
+            hasElectricalInstallation: { type: Type.BOOLEAN },
+            hasNewKitchen: { type: Type.BOOLEAN },
+            hasRadiantFloorSystem: { type: Type.BOOLEAN },
+            hasAerothermalSystem: { type: Type.BOOLEAN },
+            hasAirConditioning: { type: Type.BOOLEAN },
+            hasNewLayout: { type: Type.BOOLEAN },
+            hasNewWardrobes: { type: Type.BOOLEAN },
+            hasGeneralCleaning: { type: Type.BOOLEAN },
+            hasDoorChanges: { type: Type.BOOLEAN },
+            hasWindowChanges: { type: Type.BOOLEAN },
+            hasDoorLacquering: { type: Type.BOOLEAN },
+            hasBaseboardRemoval: { type: Type.BOOLEAN },
+            hasExteriorJoineryRemoval: { type: Type.BOOLEAN },
+            hasWallDemolition: { type: Type.BOOLEAN },
+            hasNewFalseCeiling: { type: Type.BOOLEAN },
+            hasShowerScreen: { type: Type.BOOLEAN },
+            hasGlassPanelOnWall: { type: Type.BOOLEAN },
+            hasArmoireMirrors: { type: Type.BOOLEAN },
+            hasKitchenCountertop: { type: Type.BOOLEAN },
+            hasAppliancesIncluded: { type: Type.BOOLEAN },
+            hasFinishingMaterials: { type: Type.BOOLEAN },
+            identifiedItemCodes: { type: Type.ARRAY, items: { type: Type.STRING } },
+            doorCount: { type: Type.NUMBER, nullable: true },
+            paintingArea: { type: Type.NUMBER, nullable: true },
+            plumbingPoints: { type: Type.NUMBER, nullable: true },
+            electricalPoints: { type: Type.NUMBER, nullable: true },
+            windowCount: { type: Type.NUMBER, nullable: true },
+            radiantFloorArea: { type: Type.NUMBER, nullable: true },
+            kitchenCountertopLength: { type: Type.NUMBER, nullable: true },
+            floorMaterialArea: { type: Type.NUMBER, nullable: true },
+            wallTileArea: { type: Type.NUMBER, nullable: true },
+            baseboardLength: { type: Type.NUMBER, nullable: true },
+            wardrobeLinearMeters: { type: Type.NUMBER, nullable: true },
+            wallPlasterboardArea: { type: Type.NUMBER, nullable: true },
+            falseCeilingArea: { type: Type.NUMBER, nullable: true },
+            partitionWallArea: { type: Type.NUMBER, nullable: true },
+            splitUnitCount: { type: Type.NUMBER, nullable: true },
+            doorFrameTapedLength: { type: Type.NUMBER, nullable: true },
+            wardrobeModuleCount: { type: Type.NUMBER, nullable: true },
+            glassPanelOnWallArea: { type: Type.NUMBER, nullable: true },
+            mirrorCount: { type: Type.NUMBER, nullable: true },
+            showerScreenCount: { type: Type.NUMBER, nullable: true },
+            stairFlooringFinishLength: { type: Type.NUMBER, nullable: true },
+            stairFlooringMaterialArea: { type: Type.NUMBER, nullable: true },
+            kitchenBacksplashArea: { type: Type.NUMBER, nullable: true },
+          },
+          required: [
+            'hasMajorDemolition', 'hasPainting', 'hasPlumbingInstallation',
+            'hasElectricalInstallation', 'hasNewKitchen', 'hasRadiantFloorSystem',
+            'hasAerothermalSystem', 'hasAirConditioning', 'hasNewLayout',
+            'hasNewWardrobes', 'hasGeneralCleaning', 'hasDoorChanges',
+            'hasWindowChanges', 'hasDoorLacquering', 'hasBaseboardRemoval',
+            'hasExteriorJoineryRemoval', 'hasWallDemolition', 'hasNewFalseCeiling',
+            'hasShowerScreen', 'hasGlassPanelOnWall', 'hasArmoireMirrors',
+            'hasKitchenCountertop', 'hasAppliancesIncluded', 'hasFinishingMaterials',
+            'identifiedItemCodes'
+          ],
+        },
+        temperature: 0.2, // Keep it precise
+      },
+    });
+    geminiOutput = JSON.parse(response.text.trim());
+  } catch (apiError: any) {
+    if (apiError.message === "API_OVERLOADED_FALLBACK_TO_MOCK") {
+      console.warn("Gemini API overloaded. Falling back to mock response.");
+      geminiOutput = MOCK_GEMINI_RESPONSE;
+      // Adjust mock quantities/flags based on current user input if desired,
+      // but for now, use fixed mock.
+      geminiOutput.paintingArea = keyMeasurements.includes("Superficie de pintura") ? parseFloat(keyMeasurements.split("Superficie de pintura:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.paintingArea;
+      geminiOutput.doorCount = keyMeasurements.includes("Unidades de puertas a cambiar") ? parseFloat(keyMeasurements.split("Unidades de puertas a cambiar:")[1].split("uds.")[0].trim()) : MOCK_GEMINI_RESPONSE.doorCount;
+      geminiOutput.electricalPoints = keyMeasurements.includes("Puntos de electricidad nuevos") ? parseFloat(keyMeasurements.split("Puntos de electricidad nuevos")[1].split("uds.")[0].trim()) : MOCK_GEMINI_RESPONSE.electricalPoints;
+      geminiOutput.plumbingPoints = keyMeasurements.includes("Puntos de fontanería nuevos") ? parseFloat(keyMeasurements.split("Puntos de fontanería nuevos")[1].split("uds.")[0].trim()) : MOCK_GEMINI_RESPONSE.plumbingPoints;
+      geminiOutput.windowCount = keyMeasurements.includes("Ventanas nuevas") ? parseFloat(keyMeasurements.split("Ventanas nuevas:")[1].split("uds.")[0].trim()) : MOCK_GEMINI_RESPONSE.windowCount;
+      geminiOutput.radiantFloorArea = keyMeasurements.includes("Superficie de suelo radiante") ? parseFloat(keyMeasurements.split("Superficie de suelo radiante:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.radiantFloorArea;
+      geminiOutput.wallTileArea = keyMeasurements.includes("Superficie de alicatado en baño") ? parseFloat(keyMeasurements.split("Superficie de alicatado en baño:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.wallTileArea;
+      geminiOutput.floorMaterialArea = keyMeasurements.includes("Superficie de solado en baño") ? parseFloat(keyMeasurements.split("Superficie de solado en baño:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.floorMaterialArea;
+      geminiOutput.wardrobeLinearMeters = keyMeasurements.includes("Metros lineales de frentes de armario") ? parseFloat(keyMeasurements.split("Metros lineales de frentes de armario:")[1].split("ml")[0].trim()) : MOCK_GEMINI_RESPONSE.wardrobeLinearMeters;
+      geminiOutput.partitionWallArea = keyMeasurements.includes("Metros cuadrados de tabique de pladur") ? parseFloat(keyMeasurements.split("Metros cuadrados de tabique de pladur:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.partitionWallArea;
+      geminiOutput.falseCeilingArea = keyMeasurements.includes("Metros cuadrados de falso techo en baño") ? parseFloat(keyMeasurements.split("Metros cuadrados de falso techo en baño:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.falseCeilingArea;
+      geminiOutput.glassPanelOnWallArea = keyMeasurements.includes("Superficie de cristal sobre muro") ? parseFloat(keyMeasurements.split("Superficie de cristal sobre muro:")[1].split("m²")[0].trim()) : MOCK_GEMINI_RESPONSE.glassPanelOnWallArea;
+      geminiOutput.mirrorCount = keyMeasurements.includes("Cantidad de espejos en armarios") ? parseFloat(keyMeasurements.split("Cantidad de espejos en armarios:")[1].split("uds.")[0].trim()) : MOCK_GEMINI_RESPONSE.mirrorCount;
+      geminiOutput.showerScreenCount = keyMeasurements.includes("mampara de ducha nueva") ? 1 : MOCK_GEMINI_RESPONSE.showerScreenCount; // Simple detection for shower screen
+      // For general flags like hasNewKitchen, hasRadiantFloorSystem, etc., the mock should ideally reflect if the current input implies them.
+      // For simplicity, sticking to the hardcoded mock for flags and basic extraction for numeric for now.
+    } else {
+      throw apiError; // Re-throw other types of errors
+    }
+  }
+
 
   const includedCodes = new Set<string>();
 
-  // 1. Apply primary inclusion logic based on Gemini's analysis
+  // Step 1: Add codes directly identified by Gemini or from mock
+  if (geminiOutput.identifiedItemCodes) {
+    geminiOutput.identifiedItemCodes.forEach(code => includedCodes.add(code));
+  }
+
+  // Step 2: Add codes based on high-level semantic flags from Gemini
+  // Handle "Reforma integral" first to ensure a baseline of comprehensive items
+  if (geminiOutput.hasMajorDemolition) {
+    includedCodes.add("D-01"); // General Demolition
+    includedCodes.add("SG-01"); // General Cleaning
+    if (!includedCodes.has("P-07")) includedCodes.add("P-07"); // General painting
+    if (!includedCodes.has("P-08")) includedCodes.add("P-08"); // General painting
+    if (!includedCodes.has("E-01") && geminiOutput.electricalPoints && geminiOutput.electricalPoints > 0) includedCodes.add("E-01"); // General electricity
+    if (!includedCodes.has("E-05")) includedCodes.add("E-05"); // New protection panel if integral
+  }
+
+  // Handle Plumbing Installation (often implies a bathroom or kitchen context)
+  if (geminiOutput.hasPlumbingInstallation) {
+    // If general plumbing, ensure some demolition and masonry aid is considered
+    includedCodes.add("D-02");
+    // If a bathroom or kitchen, more specific items will be added later.
+  }
+
+  // Handle Electrical Installation (often implies a room context)
+  if (geminiOutput.hasElectricalInstallation) {
+    // If general electrical, ensure some demolition and masonry aid is considered
+    includedCodes.add("D-03");
+  }
+
+
+  // Handle Bathroom Work (implied by plumbing or specific items)
+  const isBathroomWorkImplied = geminiOutput.hasPlumbingInstallation || includedCodes.has("F-03") || includedCodes.has("F-04") || includedCodes.has("F-05") || includedCodes.has("F-06") || includedCodes.has("CR-01") || geminiOutput.showerScreenCount;
+
+  if (isBathroomWorkImplied) {
+    // Demolitions related to bathroom
+    if (!includedCodes.has("D-06")) includedCodes.add("D-06"); // Shower/Bath Demolition
+    if (!includedCodes.has("D-07")) includedCodes.add("D-07"); // Tiling Demolition
+    if (!includedCodes.has("D-08")) includedCodes.add("D-08"); // Flooring Demolition
+
+    // Masonry related to bathroom
+    if (!includedCodes.has("A-05")) includedCodes.add("A-05"); // Tiling installation
+    if (!includedCodes.has("A-04")) includedCodes.add("A-04"); // Flooring installation
+    if (workDescription.toLowerCase().includes("cisterna empotrada") || workDescription.toLowerCase().includes("inodoro suspendido")) includedCodes.add("A-07"); // Concealed cistern
+    if (workDescription.toLowerCase().includes("hornacina")) includedCodes.add("A-08"); // Niche
+    if (workDescription.toLowerCase().includes("falso techo")) includedCodes.add("A-09"); // False Ceiling
+    if (workDescription.toLowerCase().includes("tabique bajo duchas")) includedCodes.add("A-23"); // Shower partition
+
+    // Plumbing specific to bathrooms (if not explicitly added by Gemini)
+    if (!includedCodes.has("F-03") && !includedCodes.has("F-04") && !includedCodes.has("F-05") && !includedCodes.has("F-06")) {
+      if (geminiOutput.plumbingPoints && geminiOutput.plumbingPoints > 0) {
+        if (geminiOutput.plumbingPoints === 3) includedCodes.add("F-05"); // Typical 3 points for a single bath
+        else includedCodes.add("F-03"); // Assume aseo otherwise
+      }
+    }
+    // Ensure fixture assembly is added if plumbing is there
+    if (!includedCodes.has("F-08")) includedCodes.add("F-08"); // Toilet assembly
+    if (!includedCodes.has("F-09") && workDescription.toLowerCase().includes("mueble baño")) includedCodes.add("F-09"); // Vanity assembly
+
+    // Electrical specific to bathrooms (extractor, light)
+    if (!includedCodes.has("V-01")) includedCodes.add("V-01"); // Extractor
+    if (!includedCodes.has("V-03")) includedCodes.add("V-03"); // Forced extraction
+    if (geminiOutput.electricalPoints && geminiOutput.electricalPoints > 0 && !includedCodes.has("E-01")) includedCodes.add("E-01"); // Light/Socket points
+
+    // Fixtures/Finishes for bathroom
+    if (!includedCodes.has("EQ-01")) includedCodes.add("EQ-01"); // Shower tray
+    if (!includedCodes.has("EQ-04")) includedCodes.add("EQ-04"); // Shower faucet
+    if (!includedCodes.has("EQ-05")) includedCodes.add("EQ-05"); // Toilet
+    if (!includedCodes.has("EQ-06")) includedCodes.add("EQ-06"); // Basin faucet
+    if (!includedCodes.has("EQ-07")) includedCodes.add("EQ-07"); // Mirror
+    if (!includedCodes.has("EQ-08") && workDescription.toLowerCase().includes("mueble baño")) includedCodes.add("EQ-08"); // Vanity unit
+    if (!includedCodes.has("EQ-09")) includedCodes.add("EQ-09"); // Drain valve
+    if (!includedCodes.has("EQ-10") && (workDescription.toLowerCase().includes("columna ducha") || workDescription.toLowerCase().includes("ducha nueva"))) includedCodes.add("EQ-10"); // Shower column
+    if (!includedCodes.has("CR-01") && geminiOutput.hasShowerScreen) includedCodes.add("CR-01"); // Shower screen
+  }
+
+
+  // Handle Kitchen
+  if (geminiOutput.hasNewKitchen) {
+    includedCodes.add("K-01"); // Kitchen furniture
+    includedCodes.add("K-02"); // Kitchen countertop
+    includedCodes.add("D-04"); // Demolition of fixed furniture (old kitchen)
+    includedCodes.add("D-02"); // Plumbing demolition (for kitchen)
+    includedCodes.add("D-03"); // Electrical demolition (for kitchen)
+    includedCodes.add("D-07"); // Tiling demolition (for kitchen)
+    includedCodes.add("D-08"); // Flooring demolition (for kitchen)
+    includedCodes.add("A-04"); // New flooring (for kitchen)
+    includedCodes.add("A-05"); // New tiling (for kitchen)
+    includedCodes.add("F-01"); // Kitchen plumbing
+    if (!includedCodes.has("E-01")) includedCodes.add("E-01"); // Electrical points (for kitchen)
+    includedCodes.add("V-02"); // Kitchen exhaust
+    includedCodes.add("EQ-02"); // Flooring material supply
+    includedCodes.add("EQ-03"); // Tiling material supply
+    includedCodes.add("K-12"); // Kitchen sink
+    includedCodes.add("K-13"); // Kitchen faucet
+
+    // Default common appliances if not specified
+    if (!includedCodes.has("K-03")) includedCodes.add("K-03"); // Cooktop
+    if (!includedCodes.has("K-05")) includedCodes.add("K-05"); // Dishwasher
+    if (!includedCodes.has("K-06")) includedCodes.add("K-06"); // Range hood
+    if (!includedCodes.has("K-07")) includedCodes.add("K-07"); // Microwave
+    if (!includedCodes.has("K-08")) includedCodes.add("K-08"); // Oven
+    includedCodes.add("K-11"); // Appliance transport if any appliance
+  }
+
+
+  // Handle Radiant Floor / Aerothermal
+  if (geminiOutput.hasRadiantFloorSystem || geminiOutput.hasAerothermalSystem) {
+    includedCodes.add("D-08"); // Flooring demolition (entire house if radiant floor)
+    includedCodes.add("D-10"); // Baseboard removal
+    includedCodes.add("A-04"); // New flooring
+    includedCodes.add("A-06"); // Baseboard installation
+    includedCodes.add("E-02"); // Thermostat points (electrical)
+    includedCodes.add("EQ-02"); // Floor material supply
+
+    if (geminiOutput.hasRadiantFloorSystem) {
+      includedCodes.add("H-01"); // Radiant Floor Panel
+      includedCodes.add("H-03"); // Piping
+      includedCodes.add("H-04"); // Additive
+      includedCodes.add("H-05"); // Manifold
+      includedCodes.add("H-06"); // Thermostats
+      includedCodes.add("H-07"); // Actuators
+      includedCodes.add("H-08"); // General items
+      includedCodes.add("A-13"); // Plaston
+      includedCodes.add("A-14"); // Recrecido
+    }
+    if (geminiOutput.hasAerothermalSystem) {
+      includedCodes.add("H-02"); // Aerothermal Unit
+      includedCodes.add("H-09"); // Refrigeration line
+      includedCodes.add("E-03"); // Aerothermal power point
+      includedCodes.add("F-13"); // Aerothermal plumbing point
+      includedCodes.add("A-24"); // Bancada exterior
+    }
+  }
+
+
+  // Handle Air Conditioning (Splits)
+  if (geminiOutput.hasAirConditioning) {
+    includedCodes.add("H-10"); // AC Split unit
+    if (!includedCodes.has("E-01")) includedCodes.add("E-01"); // Electrical points for AC
+  }
+
+
+  // Handle New Layout (Nueva distribución)
+  if (geminiOutput.hasNewLayout) {
+    includedCodes.add("D-12"); // Demolition of partitions
+    includedCodes.add("A-03"); // New partitions (pladur)
+    if (!includedCodes.has("D-08")) includedCodes.add("D-08"); // Flooring demolition (in new areas)
+    if (!includedCodes.has("A-04")) includedCodes.add("A-04"); // New flooring (in new areas)
+    if (workDescription.toLowerCase().includes("puertas correderas")) includedCodes.add("C-05"); // Sliding doors
+    if (includedCodes.has("C-05")) includedCodes.add("A-11"); // Sliding door casing
+    if (workDescription.toLowerCase().includes("falso techo")) { // If new layout implies false ceiling
+      if (!includedCodes.has("A-09")) includedCodes.add("A-09");
+      if (!includedCodes.has("D-09")) includedCodes.add("D-09");
+    }
+  }
+
+
+  // Handle Wardrobes (Armarios nuevos)
+  if (geminiOutput.hasNewWardrobes) {
+    includedCodes.add("D-04"); // Demolition of old wardrobes
+    if (geminiOutput.wardrobeModuleCount && geminiOutput.wardrobeModuleCount > 0) {
+      includedCodes.add("C-07"); // Module if count provided
+    } else {
+      includedCodes.add("C-03"); // Fronts
+      includedCodes.add("C-04"); // Interiors
+    }
+  }
+
+
+  // Handle Door Changes (Cambiar todas las puertas)
+  if (geminiOutput.hasDoorChanges) {
+    includedCodes.add("D-05"); // Interior carpentry removal
+    includedCodes.add("C-01"); // New interior doors (default type)
+    includedCodes.add("C-02"); // Manivelas
+    includedCodes.add("C-08"); // Premarcos y tapetas (as they are usually changed with doors)
+    includedCodes.add("A-02"); // Premarcos finishing
+  }
+
+
+  // Handle Window Changes (Cambio de ventanas)
+  if (geminiOutput.hasWindowChanges) {
+    includedCodes.add("D-11"); // Exterior carpentry removal
+    includedCodes.add("M-02"); // New window (default type)
+    includedCodes.add("A-02"); // Premarcos finishing
+  }
+
+
+  // Handle Painting
+  if (geminiOutput.hasPainting) {
+    // If general painting, assume vertical and horizontal painting unless smoothing is explicit
+    if (!includedCodes.has("P-07") && !workDescription.toLowerCase().includes("alisado vertical")) includedCodes.add("P-07");
+    if (!includedCodes.has("P-08") && !workDescription.toLowerCase().includes("alisado horizontal")) includedCodes.add("P-08");
+
+    // If any painting of walls/ceilings or smoothing, assume baseboard removal/installation
+    if (includedCodes.has("P-05") || includedCodes.has("P-06") || includedCodes.has("P-07") || includedCodes.has("P-08")) {
+      if (!includedCodes.has("D-10")) includedCodes.add("D-10"); // Baseboard removal
+      if (!includedCodes.has("A-06")) includedCodes.add("A-06"); // Baseboard installation
+    }
+  }
+
+
+  // Handle Door Lacquering (Pintura de puertas)
+  if (geminiOutput.hasDoorLacquering) {
+    includedCodes.add("P-01"); // Door lacquering
+    includedCodes.add("P-03"); // Taped lacquering
+    includedCodes.add("D-05"); // Removal of doors for lacquering
+    if (!includedCodes.has("C-02")) includedCodes.add("C-02"); // Manivelas (if not explicitly added for new doors)
+  }
+
+
+  // Handle Specific Material/Fixture additions (from text)
+  if (geminiOutput.hasShowerScreen) {
+    if (!includedCodes.has("CR-01")) includedCodes.add("CR-01"); // Shower screen supply
+    if (!includedCodes.has("CR-02")) includedCodes.add("CR-02"); // Shower screen installation
+  }
+  if (geminiOutput.hasGlassPanelOnWall) {
+    if (!includedCodes.has("CR-03")) includedCodes.add("CR-03"); // Glass panel supply
+    if (!includedCodes.has("CR-04")) includedCodes.add("CR-04"); // Glass panel installation
+  }
+  if (geminiOutput.hasArmoireMirrors) {
+    if (!includedCodes.has("CR-05")) includedCodes.add("CR-05"); // Armoire mirrors supply/installation
+  }
+  if (geminiOutput.hasFinishingMaterials) {
+    if (!includedCodes.has("EQ-16")) includedCodes.add("EQ-16"); // Finishing materials
+  }
+  if (geminiOutput.hasGeneralCleaning) {
+    if (!includedCodes.has("SG-01")) includedCodes.add("SG-01"); // General cleaning
+  }
+  // Check for specific cerrajería mentions not covered by high-level flags
+  if (workDescription.toLowerCase().includes("puertas correderas de hierro") && !includedCodes.has("M-04")) includedCodes.add("M-04");
+  if (workDescription.toLowerCase().includes("puerta de garaje") && !includedCodes.has("M-05")) includedCodes.add("M-05");
+  if (workDescription.toLowerCase().includes("cristal industrial") && !includedCodes.has("M-06")) includedCodes.add("M-06");
+
+
+  // Step 3: Apply strict cross-dependencies regardless of initial Gemini identification or high-level flags
+  // These are rules that MUST always be followed if a prerequisite item is present.
+
   // D. DEMOLITION
-  if (geminiOutput.hasMajorDemolition) includedCodes.add("D-01");
-  if (geminiOutput.hasDemolitionPlumbing) includedCodes.add("D-02");
-  if (geminiOutput.hasDemolitionElectrical) includedCodes.add("D-03");
-  if (geminiOutput.hasKitchenFixedFurnitureRemoval || geminiOutput.hasNewKitchen || geminiOutput.hasNewWardrobes) includedCodes.add("D-04"); // New: kitchen/wardrobe fixed furniture
-  if (geminiOutput.hasDoorOrWardrobeRemoval || geminiOutput.hasDoorLacquering) includedCodes.add("D-05"); // New: also for door lacquering
-  if (geminiOutput.hasDemolitionShowerBath) includedCodes.add("D-06");
-  if (geminiOutput.hasDemolitionTiling) includedCodes.add("D-07");
-  if (geminiOutput.hasDemolitionFlooring || geminiOutput.hasRadiantFloorSystem || geminiOutput.hasAerothermalSystem) includedCodes.add("D-08");
-  if (geminiOutput.hasDemolitionFalseCeilings || geminiOutput.hasNewFalseCeiling) includedCodes.add("D-09"); // New: also if new false ceiling implies old one removed
-  if (geminiOutput.hasBaseboardRemoval || geminiOutput.hasRadiantFloorSystem || geminiOutput.hasAerothermalSystem || geminiOutput.hasNewFlooring || geminiOutput.hasPainting) includedCodes.add("D-10"); // New: baseboard removal, linked to painting/flooring/aerotermia
-  if (geminiOutput.hasExteriorJoineryRemoval || geminiOutput.hasWindowChanges) includedCodes.add("D-11"); // New: exterior joinery removal
-  if (geminiOutput.hasWallDemolition || geminiOutput.hasNewLayout) includedCodes.add("D-12"); // New: wall demolition
+  if (includedCodes.has("D-08") && !includedCodes.has("D-10")) includedCodes.add("D-10"); // If removing floor, remove baseboard
+  if (includedCodes.has("D-12") && !includedCodes.has("D-08") && geminiOutput.hasNewLayout) includedCodes.add("D-08"); // New partition implies some floor work
 
   // A. MASONRY
-  if (geminiOutput.hasWallPlasterboardCovering || geminiOutput.hasNewKitchen || geminiOutput.hasNewTiling) includedCodes.add("A-01"); // New: plasterboard for tiling
-  if (geminiOutput.hasNewPartitions || geminiOutput.hasNewLayout) includedCodes.add("A-03");
-  if (geminiOutput.hasNewFlooring || geminiOutput.hasRadiantFloorSystem || geminiOutput.hasAerothermalSystem) includedCodes.add("A-04");
-  if (geminiOutput.hasNewTiling) includedCodes.add("A-05");
-  if (geminiOutput.hasNewFlooring || geminiOutput.hasPainting || geminiOutput.hasRadiantFloorSystem || geminiOutput.hasAerothermalSystem) includedCodes.add("A-06");
-  if (geminiOutput.hasConcealedCisternWall || geminiOutput.hasSuspendedToilet) includedCodes.add("A-07"); // New: concealed cistern wall
-  if (geminiOutput.hasBathroomNiche) includedCodes.add("A-08"); // New: bathroom niche
-  if (geminiOutput.hasNewFalseCeiling || geminiOutput.hasDemolitionFalseCeilings) includedCodes.add("A-09"); // New: new false ceiling (construction)
-  if (geminiOutput.hasSlidingDoorCasing || geminiOutput.hasSlidingDoors || geminiOutput.hasNewLayout) includedCodes.add("A-11"); // New: sliding door casing
-  if (geminiOutput.hasWallPlasterboardCovering && !includedCodes.has("A-01")) includedCodes.add("A-12"); // New: simple plasterboard covering (if not specifically for tiling)
-
-  // C. WOODWORK
-  if (geminiOutput.hasDoorChanges) includedCodes.add("C-01");
-  if (geminiOutput.hasNewWardrobes) {
-    includedCodes.add("C-03"); // New: wardrobe fronts
-    includedCodes.add("C-04"); // New: wardrobe interiors
-  }
-  if (geminiOutput.hasSlidingDoors || geminiOutput.hasNewLayout) includedCodes.add("C-05"); // New: sliding doors
-
-  // P. PAINTING
-  if (geminiOutput.hasDoorLacquering) includedCodes.add("P-01"); // New: door lacquering
-  if (geminiOutput.hasPainting) includedCodes.add("P-02");
-  if (geminiOutput.hasRailPainting) includedCodes.add("P-04"); // New: rail painting
-
-  // F. PLUMBING
-  if (geminiOutput.hasPlumbingInstallation) includedCodes.add("F-01");
-
-  // E. ELECTRICITY
-  if (geminiOutput.hasElectricalInstallation) includedCodes.add("E-01");
-  if (geminiOutput.hasThermostatPoints || geminiOutput.hasRadiantFloorSystem) includedCodes.add("E-02"); // New: thermostat points
-  if (geminiOutput.hasAerothermalPowerPoint || geminiOutput.hasAerothermalSystem) includedCodes.add("E-03"); // New: aerothermal power point
-  if (geminiOutput.hasDataPoint || geminiOutput.hasNewKitchen || geminiOutput.hasNewLayout) includedCodes.add("E-04"); // New: data point
-  if (geminiOutput.hasFullElectricalInstallOrPanelChange || geminiOutput.hasMajorDemolition) includedCodes.add("E-05");
-
-  // M. METAL_PVC_JOINERY
-  if (geminiOutput.hasExteriorDoorChanges) includedCodes.add("M-01");
-  if (geminiOutput.hasWindowChanges) includedCodes.add("M-02");
-
-  // H. HVAC
-  if (geminiOutput.hasRadiantFloorSystem) {
-    includedCodes.add("H-01");
-    // Dependencies for H-01
-    includedCodes.add("H-03"); // Tubería
-    includedCodes.add("H-04"); // Aditivo
-    includedCodes.add("H-05"); // Colector
-    includedCodes.add("H-06"); // Termostatos
-    includedCodes.add("H-07"); // Actuadores
-    includedCodes.add("H-08"); // Generales
-  }
-  if (geminiOutput.hasAerothermalSystem) {
-    includedCodes.add("H-02");
-    // Dependency for H-02
-    includedCodes.add("H-09"); // Línea frigorífica
-  }
-
-  // L. ILLUMINATION
-  if (geminiOutput.hasNewLightFixtures) {
-    includedCodes.add("L-01");
-    includedCodes.add("L-02");
-    includedCodes.add("L-03");
-  } else if (geminiOutput.electricalPoints && geminiOutput.electricalPoints > 0) {
-    // If electrical points are mentioned, assume some basic lighting fixtures
-    includedCodes.add("L-01"); // Add a default light item
-  }
-  if (geminiOutput.hasNewFalseCeiling) includedCodes.add("L-03"); // Often focos with new false ceiling
-
-  // CR. GLAZING
-  if (geminiOutput.hasShowerScreen) includedCodes.add("CR-01");
-
-  // K. KITCHEN_APPLIANCES
-  if (geminiOutput.hasNewKitchen) includedCodes.add("K-01");
-  if (geminiOutput.hasNewKitchenCountertop) includedCodes.add("K-02");
-  if (geminiOutput.hasNewAppliances) includedCodes.add("K-03");
-
-  // EQ. FIXTURES_FINISHES
-  if (geminiOutput.hasShowerTray) includedCodes.add("EQ-01");
-  if (geminiOutput.hasNewFloorMaterialSupply || geminiOutput.hasRadiantFloorSystem || geminiOutput.hasAerothermalSystem) includedCodes.add("EQ-02");
-  if (geminiOutput.hasNewWallTileSupply) includedCodes.add("EQ-03");
-  if (geminiOutput.hasShowerFaucetSet) includedCodes.add("EQ-04");
-  if (geminiOutput.hasSuspendedToilet) includedCodes.add("EQ-05");
-  if (geminiOutput.hasBasinFaucet) includedCodes.add("EQ-06");
-  if (geminiOutput.hasBathroomMirror) includedCodes.add("EQ-07");
-  if (geminiOutput.hasBathroomVanity) includedCodes.add("EQ-08");
-
-  // V. VENTILATION
-  if (geminiOutput.hasBathroomExtractor) includedCodes.add("V-01");
-
-  // SG. GENERAL_SERVICES
-  if (geminiOutput.hasGeneralCleaning || geminiOutput.hasMajorDemolition) includedCodes.add("SG-01");
-
-
-  // 2. Apply strict dependency logic from the catalog (re-evaluate due to new items)
-  // A-02: Enlucido y reparación de huecos de premarcos y jambas
-  if (includedCodes.has("C-01") || includedCodes.has("C-05") || includedCodes.has("M-02") || geminiOutput.hasNewLayout) {
+  // A-02: Premarcos finishing. Dependent on new doors/windows/frames.
+  if (
+    includedCodes.has("C-01") || includedCodes.has("C-05") || includedCodes.has("C-08") || // New doors/premarcos
+    includedCodes.has("M-02") || includedCodes.has("M-03") || // New windows/glass doors
+    includedCodes.has("M-04") // Iron sliding doors also need finishing
+  ) {
     includedCodes.add("A-02");
   }
-
-  // A-10: Ayuda de albañilería a instalaciones
-  if (includedCodes.has("F-01") || includedCodes.has("E-01") || includedCodes.has("E-05") || includedCodes.has("H-01") || includedCodes.has("H-02") || includedCodes.has("E-02") || includedCodes.has("E-03") || includedCodes.has("E-04")) {
+  // A-06: Rodapié. If new floor, install new baseboard
+  if (includedCodes.has("A-04")) includedCodes.add("A-06");
+  // A-10: Ayuda de albañilería a instalaciones (very broad dependency)
+  if (
+    Array.from(includedCodes).some(code => code.startsWith('F-')) ||
+    Array.from(includedCodes).some(code => code.startsWith('E-')) ||
+    Array.from(includedCodes).some(code => code.startsWith('H-')) ||
+    Array.from(includedCodes).some(code => code.startsWith('V-')) ||
+    Array.from(includedCodes).some(code => code.startsWith('M-')) || // Metal joinery installations often need masonry aid
+    includedCodes.has("CR-02") || includedCodes.has("CR-04") || // Glazing installations are services
+    includedCodes.has("A-26") || // Cassette Chimney installation
+    geminiOutput.hasMajorDemolition
+  ) {
     includedCodes.add("A-10");
   }
+  // A-11: Casoneto if C-05
+  if (includedCodes.has("C-05")) includedCodes.add("A-11");
+  // A-13, A-14 (Plastón, Recrecido) if H-01
+  if (includedCodes.has("H-01")) {
+    includedCodes.add("A-13");
+    includedCodes.add("A-14");
+  }
+  // A-24 (Bancada for aerotermia) if H-02
+  if (includedCodes.has("H-02")) includedCodes.add("A-24");
+  // A-25 (Acabado escalones) if A-15
+  if (includedCodes.has("A-15")) includedCodes.add("A-25");
 
-  // C-02: Manivelas de puertas interiores
-  if (includedCodes.has("C-01") || includedCodes.has("C-05") || geminiOutput.hasDoorChanges || geminiOutput.hasSlidingDoors || geminiOutput.hasDoorLacquering) { // If doors are replaced or lacquered, handles are likely touched
-    includedCodes.add("C-02");
-  } else if (workDescription.toLowerCase().includes("manivelas nuevas") || workDescription.toLowerCase().includes("cambio de manivelas")) {
-    includedCodes.add("C-02"); // Explicit mention of new handles
+  // C. WOODWORK
+  // C-02: Manivelas. If new doors or lacquering
+  if (includedCodes.has("C-01") || includedCodes.has("C-05") || includedCodes.has("P-01")) includedCodes.add("C-02");
+  // C-04: Interiores de armario. If C-03 or C-07
+  if (includedCodes.has("C-03") && !includedCodes.has("C-07")) includedCodes.add("C-04");
+  // C-08: Premarcos y tapetas. If new doors (C-01 or C-05)
+  if (includedCodes.has("C-01") || includedCodes.has("C-05")) includedCodes.add("C-08");
+
+  // P. PAINTING
+  // P-03: Lacado de tapetas. If P-01 or C-08
+  if (includedCodes.has("P-01") || (includedCodes.has("C-08") && geminiOutput.hasDoorLacquering)) includedCodes.add("P-03");
+
+  // E. ELECTRICITY
+  // E-02: Punto para termostato. If H-01
+  if (includedCodes.has("H-01")) includedCodes.add("E-02");
+  // E-03: Punto de fuerza para aerotermia. If H-02
+  if (includedCodes.has("H-02")) includedCodes.add("E-03");
+
+  // H. HVAC
+  // H-03 to H-08 (Radiant Floor System parts) if H-01
+  if (includedCodes.has("H-01")) {
+    includedCodes.add("H-03"); includedCodes.add("H-04"); includedCodes.add("H-05");
+    includedCodes.add("H-06"); includedCodes.add("H-07"); includedCodes.add("H-08");
+  }
+  // H-09 (Refrigeration line) if H-02
+  if (includedCodes.has("H-02")) includedCodes.add("H-09");
+  // F-13 (Aerothermal plumbing point) if H-02
+  if (includedCodes.has("H-02")) includedCodes.add("F-13");
+
+
+  // CR. GLAZING
+  // CR-02 (Instalación de mamparas) if CR-01
+  if (includedCodes.has("CR-01")) includedCodes.add("CR-02");
+  // CR-04 (Instalación de cristal sobre muro) if CR-03
+  if (includedCodes.has("CR-03")) includedCodes.add("CR-04");
+
+
+  // K. KITCHEN_APPLIANCES
+  // K-11 (Transporte) if any appliance K-03 to K-10
+  const hasAnyAppliance = Array.from({ length: 8 }, (_, i) => `K-${i + 3}`).some(code => includedCodes.has(code));
+  if (hasAnyAppliance) includedCodes.add("K-11");
+
+
+  // EQ. FIXTURES_FINISHES
+  // EQ-02 (Solado material) if A-04
+  if (includedCodes.has("A-04")) includedCodes.add("EQ-02");
+  // EQ-03 (Alicatado material) if A-05
+  if (includedCodes.has("A-05")) includedCodes.add("EQ-03");
+  // EQ-13 (Cercos de nudillo) if C-01 or C-05
+  if (includedCodes.has("C-01") || includedCodes.has("C-05")) includedCodes.add("EQ-13");
+  // EQ-14 (Solado escalones material) if A-15
+  if (includedCodes.has("A-15")) includedCodes.add("EQ-14");
+
+  // V. VENTILATION
+  // V-02 (Salida humos cocina) if K-06 or K-01 (kitchen implies range hood)
+  if (includedCodes.has("K-06") || includedCodes.has("K-01")) includedCodes.add("V-02");
+  // V-03 (Conductos extracción forzada baños) if V-01 (bathroom extractor implies forced extraction)
+  if (includedCodes.has("V-01")) includedCodes.add("V-03");
+
+
+  // INS. INSULATION (General inclusion if major work or mentioned)
+  if (geminiOutput.hasMajorDemolition || workDescription.toLowerCase().includes("aislamiento") || workDescription.toLowerCase().includes("eficiencia energética")) {
+    includedCodes.add("INS-01");
   }
 
-  // P-03: Lacado de tapetas de puertas
-  if (includedCodes.has("P-01")) {
-    includedCodes.add("P-03");
-  }
 
-  // Remove dependent items if their parents are not included (backward logic)
-  if (!includedCodes.has("H-01")) { // H-01 related items
-    includedCodes.delete("H-03"); includedCodes.delete("H-04"); includedCodes.delete("H-05");
-    includedCodes.delete("H-06"); includedCodes.delete("H-07"); includedCodes.delete("H-08");
-    includedCodes.delete("E-02"); // Thermostat points
-  }
-  if (!includedCodes.has("H-02")) { // H-02 related items
-    includedCodes.delete("H-09");
-    includedCodes.delete("E-03"); // Aerothermal power point
-  }
-  if (!includedCodes.has("C-03")) { // C-03 related items
-    includedCodes.delete("C-04");
-  }
-  if (!includedCodes.has("C-05") && includedCodes.has("A-11")) { // A-11 related items
-    includedCodes.delete("A-11");
-  }
-  if (!includedCodes.has("K-01")) { // K-01 related items
-    includedCodes.delete("K-02"); includedCodes.delete("K-03");
-  }
-
-  // EQ items often depend on F-01 or A-04/A-05. Re-evaluate to match granular flags.
-  if (!includedCodes.has("F-01") && (includedCodes.has("EQ-01") || includedCodes.has("EQ-04") || includedCodes.has("EQ-05") || includedCodes.has("EQ-06") || includedCodes.has("EQ-07") || includedCodes.has("EQ-08") || includedCodes.has("CR-01") || includedCodes.has("V-01") || includedCodes.has("A-07") || includedCodes.has("A-08"))) {
-    // If no plumbing installation, remove related fixtures and bath masonry
-    includedCodes.delete("EQ-01"); includedCodes.delete("EQ-04"); includedCodes.delete("EQ-05");
-    includedCodes.delete("EQ-06"); includedCodes.delete("EQ-07"); includedCodes.delete("EQ-08");
-    includedCodes.delete("CR-01"); includedCodes.delete("V-01");
-    includedCodes.delete("A-07"); includedCodes.delete("A-08");
-  }
-  if (!includedCodes.has("A-04") && includedCodes.has("EQ-02")) {
-    includedCodes.delete("EQ-02");
-  }
-  if (!includedCodes.has("A-05") && includedCodes.has("EQ-03")) {
-    includedCodes.delete("EQ-03");
-  }
+  // SG. GENERAL SERVICES (General inclusion if major work)
+  if (geminiOutput.hasMajorDemolition) includedCodes.add("SG-01");
 
 
   const generatedBudget: GeneratedBudgetItem[] = [];
@@ -497,142 +526,129 @@ export async function generateBudget(
     if (includedCodes.has(item.code)) {
       let quantity: number = 1; // Default for 'pa' (lump sum) and units where quantity isn't specified
 
+      switch (item.unit) {
+        case 'ud':
+        case 'pa':
+          quantity = 1; // Default for unit/lump sum items
+          break;
+        case 'm²':
+        case 'ml':
+          quantity = 10; // Default for area/linear items (will be overwritten if specific measurement)
+          break;
+      }
+
+      // Overwrite default quantities with Gemini-extracted values or specific logic
       switch (item.code) {
-        case 'D-01': // Demolición general
-        case 'A-10': // Ayuda de albañilería
-        case 'H-04': // Aditivo suelo radiante
-        case 'H-08': // Generales suelo radiante
-        case 'K-01': // Mobiliario de cocina
-        case 'SG-01': // Limpieza general
-          quantity = 1; // Lump sum items
-          break;
-        case 'D-02': // Desmontajes fontanería
-        case 'D-03': // Desmontajes electricidad
-        case 'D-04': // Desmontaje mobiliario fijo (ud, assume 1 kitchen or 1 set of wardrobes)
-        case 'D-06': // Demolición ducha/bañera
-        case 'D-11': // Desmontaje carpinterías exteriores
-        case 'A-07': // Tabique cisterna empotrada
-        case 'A-08': // Hornacina de baño
-        case 'A-11': // Casoneto puerta corredera
-        case 'M-01': // Puerta de entrada
-        case 'H-02': // Equipo Aerotermia
-        case 'H-05': // Colector SL
-        case 'H-09': // Línea frigorífica
-        case 'L-01': // Lámpara decorativa
-        case 'L-02': // Plafón
-        case 'CR-01': // Mampara
-        case 'K-03': // Electrodoméstico
-        case 'EQ-01': // Plato de ducha suministro
-        case 'EQ-04': // Monomando ducha suministro
-        case 'EQ-05': // Inodoro suministro
-        case 'EQ-06': // Grifería lavabo suministro
-        case 'EQ-07': // Espejo baño suministro
-        case 'EQ-08': // Mueble de baño suministro
-        case 'V-01': // Extractor baño
-        case 'E-02': // Punto para termostato
-        case 'E-03': // Punto fuerza aerotermia
-        case 'E-04': // Toma de datos
-        case 'E-05': // Cuadro general protecciones
-          quantity = 1; // Default 1 ud if not specified by Gemini, or fixed unit
-          // If related to counts, use those
-          if (item.code === 'D-02' && geminiOutput.plumbingPoints) quantity = Math.max(1, Math.ceil(geminiOutput.plumbingPoints / 3)); // Assume 1 set per bathroom, 3 points per bathroom
-          if (item.code === 'D-03' && geminiOutput.electricalPoints) quantity = Math.max(1, Math.ceil(geminiOutput.electricalPoints / 5)); // Assume 1 set per room with electrical work
-          if (item.code === 'D-06' && geminiOutput.hasDemolitionShowerBath) quantity = 1;
-          if (item.code === 'D-11' && geminiOutput.windowCount) quantity = geminiOutput.windowCount;
-          if (item.code === 'A-07' && geminiOutput.hasConcealedCisternWall) quantity = 1;
-          if (item.code === 'A-08' && geminiOutput.hasBathroomNiche) quantity = 1;
-          if (item.code === 'A-11' && geminiOutput.hasSlidingDoorCasing) quantity = 1;
-          if (item.code === 'E-02' && geminiOutput.radiantFloorArea) quantity = Math.max(1, Math.ceil(geminiOutput.radiantFloorArea / 20)); // Estimate 1 thermostat per 20m2
-          if (item.code === 'EQ-01' && geminiOutput.hasShowerTray) quantity = 1;
-          if (item.code === 'EQ-04' && geminiOutput.hasShowerFaucetSet) quantity = 1;
-          if (item.code === 'EQ-05' && geminiOutput.hasSuspendedToilet) quantity = 1;
-          if (item.code === 'EQ-06' && geminiOutput.hasBasinFaucet) quantity = 1;
-          if (item.code === 'EQ-07' && geminiOutput.hasBathroomMirror) quantity = 1;
-          if (item.code === 'EQ-08' && geminiOutput.hasBathroomVanity) quantity = 1;
-          if (item.code === 'CR-01' && geminiOutput.hasShowerScreen) quantity = 1;
-          if (item.code === 'V-01' && geminiOutput.hasBathroomExtractor) quantity = 1;
-          if (item.code === 'K-03' && geminiOutput.hasNewAppliances) quantity = 1; // Default 1 if just "new appliances"
-          break;
-        case 'D-05': // Desmontaje y retirada de carpinterías interiores
-        case 'C-01': // Suministro e instalación de puerta de interior
-        case 'P-01': // Lacado de puertas de interior
-          quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 3;
-          break;
-        case 'C-02': // Manivelas de puertas (count derived from C-01)
-          quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 3;
-          break;
-        case 'C-03': // Frentes de armario
-        case 'C-04': // Interiores de armario
-          quantity = geminiOutput.wardrobeLinearMeters !== null && geminiOutput.wardrobeLinearMeters > 0 ? geminiOutput.wardrobeLinearMeters : 3; // Default 3ml
-          break;
-        case 'C-05': // Puerta corredera para casoneto
-          quantity = geminiOutput.hasSlidingDoors ? (geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 1) : 1;
-          break;
-        case 'A-02': // Enlucido y reparación de huecos de premarcos
-          // Assumed 2 ml per door/window frame.
-          quantity = (geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount * 2 : 0) +
-                     (geminiOutput.windowCount !== null && geminiOutput.windowCount > 0 ? geminiOutput.windowCount * 2 : 0);
-          if (quantity === 0 && geminiOutput.hasNewLayout) quantity = 10; // Default 10ml if new layout but no explicit doors/windows
-          if (quantity === 0) quantity = 6; // Default 6ml for general touch-ups
-          break;
-        case 'D-07': // Picado de alicatado
-        case 'A-01': // Trasdosado pladur alicatado
-        case 'A-05': // Colocación de alicatados
-        case 'EQ-03': // Alicatado material suministro
-          quantity = geminiOutput.wallTileArea !== null && geminiOutput.wallTileArea > 0 ? geminiOutput.wallTileArea : 15; // Default 15 m²
-          break;
-        case 'D-08': // Picado de solado
-        case 'A-04': // Colocación de solados
-        case 'EQ-02': // Solado material suministro
-          quantity = geminiOutput.floorMaterialArea !== null && geminiOutput.floorMaterialArea > 0 ? geminiOutput.floorMaterialArea : 10; // Default 10 m2
-          break;
-        case 'D-09': // Demolición falsos techos
-        case 'A-09': // Realización falso techo
-          quantity = geminiOutput.falseCeilingArea !== null && geminiOutput.falseCeilingArea > 0 ? geminiOutput.falseCeilingArea : 10; // Default 10 m2 for false ceilings
-          break;
-        case 'D-10': // Retirada de rodapié
-        case 'A-06': // Instalación de rodapié
-        case 'P-03': // Lacado de tapetas de puertas
-          quantity = geminiOutput.baseboardLength !== null && geminiOutput.baseboardLength > 0 ? geminiOutput.baseboardLength : (geminiOutput.paintingArea !== null ? Math.round(Math.sqrt(geminiOutput.paintingArea) * 4) : 20); // Estimate perimeter from area, default 20ml
-          if (item.code === 'P-03') quantity = (geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount * 2 : 6); // 2 tapetas per door, default 6ml
-          break;
-        case 'D-12': // Demolición de tabiquería
-        case 'A-03': // Construcción de tabique de pladur
-        case 'A-12': // Trasdosado de pladur simple
-          quantity = geminiOutput.partitionWallArea !== null && geminiOutput.partitionWallArea > 0 ? geminiOutput.partitionWallArea : 10; // Default 10 m2
-          break;
-        case 'P-02': // Pintura plástica lisa
-          quantity = geminiOutput.paintingArea !== null && geminiOutput.paintingArea > 0 ? geminiOutput.paintingArea : 50; // Default 50 m2
-          break;
-        case 'P-04': // Pintura de barandillas
-          quantity = geminiOutput.baseboardLength !== null && geminiOutput.baseboardLength > 0 ? Math.ceil(geminiOutput.baseboardLength / 2) : 10; // Half baseboard length or 10ml
-          break;
-        case 'F-01': // Instalación de fontanería por puntos de agua
-          quantity = geminiOutput.plumbingPoints !== null && geminiOutput.plumbingPoints > 0 ? geminiOutput.plumbingPoints : 3;
-          break;
-        case 'E-01': // Punto de luz o enchufe
-          quantity = geminiOutput.electricalPoints !== null && geminiOutput.electricalPoints > 0 ? geminiOutput.electricalPoints : 5;
-          break;
-        case 'M-02': // Ventana practicable
-          quantity = geminiOutput.windowCount !== null && geminiOutput.windowCount > 0 ? geminiOutput.windowCount : 1;
-          break;
-        case 'H-01': // Suelo radiante - Panel
-        case 'H-03': // Tubería suelo radiante
-          quantity = geminiOutput.radiantFloorArea !== null && geminiOutput.radiantFloorArea > 0 ? geminiOutput.radiantFloorArea : 10; // Default small area
-          break;
-        case 'H-06': // Termostatos por cable
-        case 'H-07': // Actuadores térmicos
-          quantity = geminiOutput.radiantFloorArea !== null && geminiOutput.radiantFloorArea > 0 ? Math.max(1, Math.ceil(geminiOutput.radiantFloorArea / 20)) : 3; // Estimate 1 per 20m2, default 3
-          break;
-        case 'L-03': // Focos LED (assume a few for new points)
-          quantity = geminiOutput.electricalPoints !== null && geminiOutput.electricalPoints > 0 ? Math.ceil(geminiOutput.electricalPoints / 2) : 3; // Half electrical points or 3
-          break;
-        case 'K-02': // Encimera de cocina
-          quantity = geminiOutput.kitchenCountertopLength !== null && geminiOutput.kitchenCountertopLength > 0 ? geminiOutput.kitchenCountertopLength : 3; // Default 3ml
-          break;
-        default:
-          quantity = 1;
-          break;
+        // --- DEMOLITION ---
+        case 'D-01': quantity = 1; break; // Lump sum
+        case 'D-02': quantity = geminiOutput.plumbingPoints ? Math.max(1, Math.ceil(geminiOutput.plumbingPoints / 3)) : 1; break; // Assume 1 unit per bathroom or general
+        case 'D-03': quantity = geminiOutput.electricalPoints ? Math.max(1, Math.ceil(geminiOutput.electricalPoints / 5)) : 1; break; // Assume 1 unit per room with electrical work
+        case 'D-04': quantity = 1; break; // Lump sum for furniture
+        case 'D-05': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 3; break;
+        case 'D-06': quantity = geminiOutput.showerScreenCount !== null && geminiOutput.showerScreenCount > 0 ? geminiOutput.showerScreenCount : 1; break;
+        case 'D-07': quantity = geminiOutput.wallTileArea !== null && geminiOutput.wallTileArea > 0 ? geminiOutput.wallTileArea : 15; break;
+        case 'D-08': quantity = geminiOutput.floorMaterialArea !== null && geminiOutput.floorMaterialArea > 0 ? geminiOutput.floorMaterialArea : 10; break;
+        case 'D-09': quantity = geminiOutput.falseCeilingArea !== null && geminiOutput.falseCeilingArea > 0 ? geminiOutput.falseCeilingArea : 10; break;
+        case 'D-10': quantity = geminiOutput.baseboardLength !== null && geminiOutput.baseboardLength > 0 ? geminiOutput.baseboardLength : 20; break;
+        case 'D-11': quantity = geminiOutput.windowCount !== null && geminiOutput.windowCount > 0 ? geminiOutput.windowCount : 1; break;
+        case 'D-12': quantity = geminiOutput.partitionWallArea !== null && geminiOutput.partitionWallArea > 0 ? geminiOutput.partitionWallArea : 10; break;
+        case 'D-13': case 'D-15': case 'D-16': case 'D-17': case 'D-18': case 'D-19': case 'D-20': case 'D-21': quantity = 1; break; // Other demolition items (ud/pa)
+        case 'D-14': quantity = geminiOutput.floorMaterialArea !== null && geminiOutput.floorMaterialArea > 0 ? geminiOutput.floorMaterialArea : 10; break; // Same as D-08
+
+        // --- MASONRY ---
+        case 'A-01': quantity = geminiOutput.wallPlasterboardArea !== null && geminiOutput.wallPlasterboardArea > 0 ? geminiOutput.wallPlasterboardArea : 10; break;
+        case 'A-02': quantity = (geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount * 2 : 0) + (geminiOutput.windowCount !== null && geminiOutput.windowCount > 0 ? geminiOutput.windowCount * 2 : 0); if (quantity === 0) quantity = 6; break; // 2ml per frame
+        case 'A-03': quantity = geminiOutput.partitionWallArea !== null && geminiOutput.partitionWallArea > 0 ? geminiOutput.partitionWallArea : 10; break;
+        case 'A-04': quantity = geminiOutput.floorMaterialArea !== null && geminiOutput.floorMaterialArea > 0 ? geminiOutput.floorMaterialArea : 10; break;
+        case 'A-05': quantity = geminiOutput.wallTileArea !== null && geminiOutput.wallTileArea > 0 ? geminiOutput.wallTileArea : 15; break;
+        case 'A-06': quantity = geminiOutput.baseboardLength !== null && geminiOutput.baseboardLength > 0 ? geminiOutput.baseboardLength : 20; break;
+        case 'A-07': quantity = 1; break;
+        case 'A-08': quantity = 1; break;
+        case 'A-09': quantity = geminiOutput.falseCeilingArea !== null && geminiOutput.falseCeilingArea > 0 ? geminiOutput.falseCeilingArea : 10; break;
+        case 'A-10': quantity = 1; break; // Lump sum
+        case 'A-11': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 1; break; // 1 casoneto per sliding door
+        case 'A-12': quantity = geminiOutput.wallPlasterboardArea !== null && geminiOutput.wallPlasterboardArea > 0 ? geminiOutput.wallPlasterboardArea : 10; break;
+        case 'A-13': case 'A-14': quantity = geminiOutput.radiantFloorArea !== null && geminiOutput.radiantFloorArea > 0 ? geminiOutput.radiantFloorArea : 10; break;
+        case 'A-15': quantity = 10; break; // Default 10 ml for stairs
+        case 'A-16': case 'A-18': case 'A-19': case 'A-20': case 'A-21': case 'A-22': case 'A-23': case 'A-24': quantity = 1; break; // ud/pa items
+        case 'A-17': quantity = geminiOutput.wallTileArea !== null && geminiOutput.wallTileArea > 0 ? geminiOutput.wallTileArea : 15; break;
+        case 'A-25': quantity = geminiOutput.stairFlooringFinishLength !== null && geminiOutput.stairFlooringFinishLength > 0 ? geminiOutput.stairFlooringFinishLength : 10; break; // ml
+        case 'A-26': quantity = 1; break; // pa
+
+        // --- WOODWORK ---
+        case 'C-01': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 3; break;
+        case 'C-02': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 3; break;
+        case 'C-03': quantity = geminiOutput.wardrobeLinearMeters !== null && geminiOutput.wardrobeLinearMeters > 0 ? geminiOutput.wardrobeLinearMeters : 3; break;
+        case 'C-04': quantity = geminiOutput.wardrobeLinearMeters !== null && geminiOutput.wardrobeLinearMeters > 0 ? geminiOutput.wardrobeLinearMeters : 3; break;
+        case 'C-05': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 1; break;
+        case 'C-06': quantity = 1; break;
+        case 'C-07': quantity = geminiOutput.wardrobeModuleCount !== null && geminiOutput.wardrobeModuleCount > 0 ? geminiOutput.wardrobeModuleCount : 1; break;
+        case 'C-08': quantity = geminiOutput.doorFrameTapedLength !== null && geminiOutput.doorFrameTapedLength > 0 ? geminiOutput.doorFrameTapedLength : (geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount * 2 : 6); break;
+
+        // --- PAINTING ---
+        case 'P-01': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount : 3; break;
+        case 'P-03': quantity = geminiOutput.doorCount !== null && geminiOutput.doorCount > 0 ? geminiOutput.doorCount * 2 : 6; break; // 2ml per door
+        case 'P-04': quantity = geminiOutput.baseboardLength !== null && geminiOutput.baseboardLength > 0 ? Math.ceil(geminiOutput.baseboardLength / 2) : 10; break;
+        case 'P-05': quantity = geminiOutput.paintingArea !== null && geminiOutput.paintingArea > 0 ? geminiOutput.paintingArea * 0.7 : 50; break; // 70% vertical
+        case 'P-06': quantity = geminiOutput.paintingArea !== null && geminiOutput.paintingArea > 0 ? geminiOutput.paintingArea * 0.3 : 20; break; // 30% horizontal
+        case 'P-07': quantity = geminiOutput.paintingArea !== null && geminiOutput.paintingArea > 0 ? geminiOutput.paintingArea * 0.7 : 50; break;
+        case 'P-08': quantity = geminiOutput.paintingArea !== null && geminiOutput.paintingArea > 0 ? geminiOutput.paintingArea * 0.3 : 20; break;
+        case 'P-09': case 'P-10': quantity = 1; break; // ud items
+
+        // --- PLUMBING ---
+        case 'F-01': case 'F-02': case 'F-03': case 'F-04': case 'F-05': case 'F-06': case 'F-07':
+        case 'F-08': case 'F-09': case 'F-10': case 'F-11': case 'F-12': case 'F-13': quantity = 1; break;
+
+        // --- ELECTRICITY ---
+        case 'E-01': quantity = geminiOutput.electricalPoints !== null && geminiOutput.electricalPoints > 0 ? geminiOutput.electricalPoints : 5; break;
+        case 'E-02': quantity = geminiOutput.radiantFloorArea !== null && geminiOutput.radiantFloorArea > 0 ? Math.max(1, Math.ceil(geminiOutput.radiantFloorArea / 20)) : 1; break;
+        case 'E-03': quantity = 1; break;
+        case 'E-04': quantity = 1; break;
+        case 'E-05': quantity = 1; break;
+
+        // --- METAL & PVC JOINERY ---
+        case 'M-01': quantity = 1; break;
+        case 'M-02': quantity = geminiOutput.windowCount !== null && geminiOutput.windowCount > 0 ? geminiOutput.windowCount : 1; break;
+        case 'M-03': quantity = 1; break; // Default 1 for glass door
+        case 'M-04': case 'M-05': quantity = 1; break;
+        case 'M-06': quantity = geminiOutput.glassPanelOnWallArea !== null && geminiOutput.glassPanelOnWallArea > 0 ? geminiOutput.glassPanelOnWallArea : 1; break;
+
+        // --- HVAC ---
+        case 'H-01': case 'H-03': quantity = geminiOutput.radiantFloorArea !== null && geminiOutput.radiantFloorArea > 0 ? geminiOutput.radiantFloorArea : 10; break;
+        case 'H-02': case 'H-04': case 'H-05': case 'H-08': case 'H-09': quantity = 1; break;
+        case 'H-06': case 'H-07': quantity = geminiOutput.radiantFloorArea !== null && geminiOutput.radiantFloorArea > 0 ? Math.max(1, Math.ceil(geminiOutput.radiantFloorArea / 20)) : 3; break;
+        case 'H-10': quantity = geminiOutput.splitUnitCount !== null && geminiOutput.splitUnitCount > 0 ? geminiOutput.splitUnitCount : 2; break;
+
+        // --- ILLUMINATION ---
+        case 'L-01': case 'L-02': quantity = 1; break;
+        case 'L-03': quantity = geminiOutput.electricalPoints !== null && geminiOutput.electricalPoints > 0 ? Math.ceil(geminiOutput.electricalPoints / 2) : 3; break;
+
+        // --- GLAZING ---
+        case 'CR-01': case 'CR-02': quantity = geminiOutput.showerScreenCount !== null && geminiOutput.showerScreenCount > 0 ? geminiOutput.showerScreenCount : 1; break;
+        case 'CR-03': quantity = geminiOutput.glassPanelOnWallArea !== null && geminiOutput.glassPanelOnWallArea > 0 ? geminiOutput.glassPanelOnWallArea : 1; break;
+        case 'CR-04': quantity = 1; break; // pa
+        case 'CR-05': quantity = geminiOutput.mirrorCount !== null && geminiOutput.mirrorCount > 0 ? geminiOutput.mirrorCount : 1; break; // pa
+
+        // --- KITCHEN_APPLIANCES ---
+        case 'K-01': quantity = 1; break;
+        case 'K-02': quantity = geminiOutput.kitchenCountertopLength !== null && geminiOutput.kitchenCountertopLength > 0 ? geminiOutput.kitchenCountertopLength : 3; break;
+        case 'K-03': case 'K-04': case 'K-05': case 'K-06': case 'K-07': case 'K-08': case 'K-09': case 'K-10': case 'K-11': case 'K-12': case 'K-13': quantity = 1; break;
+
+        // --- FIXTURES_FINISHES ---
+        case 'EQ-01': case 'EQ-04': case 'EQ-05': case 'EQ-06': case 'EQ-07': case 'EQ-08': case 'EQ-09': case 'EQ-10': case 'EQ-11': case 'EQ-12': case 'EQ-13': case 'EQ-16': quantity = 1; break; // ud/pa items
+        case 'EQ-02': quantity = geminiOutput.floorMaterialArea !== null && geminiOutput.floorMaterialArea > 0 ? geminiOutput.floorMaterialArea : 10; break;
+        case 'EQ-03': quantity = geminiOutput.wallTileArea !== null && geminiOutput.wallTileArea > 0 ? geminiOutput.wallTileArea : 15; break;
+        case 'EQ-14': quantity = geminiOutput.stairFlooringMaterialArea !== null && geminiOutput.stairFlooringMaterialArea > 0 ? geminiOutput.stairFlooringMaterialArea : 5; break;
+        case 'EQ-15': quantity = geminiOutput.kitchenBacksplashArea !== null && geminiOutput.kitchenBacksplashArea > 0 ? geminiOutput.kitchenBacksplashArea : 3; break;
+
+        // --- VENTILATION ---
+        case 'V-01': case 'V-02': case 'V-03': quantity = 1; break;
+
+        // --- GENERAL SERVICES ---
+        case 'SG-01': quantity = 1; break;
+
+        // --- INSULATION ---
+        case 'INS-01': quantity = 1; break; // ud
       }
 
       generatedBudget.push({

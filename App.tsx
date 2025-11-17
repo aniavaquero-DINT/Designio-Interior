@@ -1,3 +1,4 @@
+
 import React, { useState, useCallback, useEffect } from 'react';
 import InputForm from './components/InputForm';
 import BudgetDisplay from './components/BudgetDisplay';
@@ -28,7 +29,13 @@ const App: React.FC = () => {
     } catch (err: any) {
       console.error('Error generating budget after retries:', err);
       // Provide a more specific error message based on retry outcome
-      setError(`Error al generar el presupuesto: ${err.message || 'El servicio de IA no está disponible en este momento. Por favor, inténtalo de nuevo más tarde.'}`);
+      if (err.message === "API_OVERLOADED_FALLBACK_TO_MOCK") {
+        setError("El servicio de IA está temporalmente sobrecargado o no disponible. Se muestra un presupuesto estimado (offline) como demostración.");
+        // Re-run generateBudget with the fallback logic activated
+        setGeneratedBudget(await generateBudget(workDescription, keyMeasurements));
+      } else {
+        setError(`Error al generar el presupuesto: ${err.message || 'El servicio de IA no está disponible en este momento. Por favor, inténtalo de nuevo más tarde.'}`);
+      }
     } finally {
       setIsLoading(false);
     }
