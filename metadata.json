@@ -1,0 +1,5 @@
+{
+  "name": "Presupuestador de Reformas",
+  "description": "Genera presupuestos detallados para reformas de construcción, aplicando lógica de inclusión y dependencias para una estimación precisa.",
+  "requestFramePermissions": []
+}
